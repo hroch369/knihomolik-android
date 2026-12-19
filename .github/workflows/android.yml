@@ -1,0 +1,41 @@
+name: Sestavení Knihomolika
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - hlavní
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Stažení repozitáře
+        uses: actions/checkout@v4
+
+      - name: Rozbalení projektu
+        run: |
+          unzip -q KnihomolikAndroid_cloudbuild.zip -d source
+          cd source/KnihomolikAndroid
+          echo "PROJECT_DIR=$PWD" >> $GITHUB_ENV
+
+      - name: Nastavení Javy
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Nastavení Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Sestavení APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon assembleDebug
+
+      - name: Uložení APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Knihomolik-APK
+          path: source/KnihomolikAndroid/app/build/outputs/apk/debug/app-debug.apk

@@ -93,26 +93,70 @@ class MainActivity : Activity() {
     }
 
     private fun readPdf(uri: Uri): String {
-        val pfd: ParcelFileDescriptor = contentResolver.openFileDescriptor(uri, "r") ?: error("PDF nelze otevřít")
-        pfd.use { descriptor ->
-            PdfRenderer(descriptor).use { renderer ->
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                val pages = ArrayList<String>()
-                val document = contentResolver.openInputStream(uri)?.use { PDDocument.load(it) }
+    val pfd = contentResolver.openFileDescriptor(uri, "r")
+        ?: error("PDF nelze otevřít")
+
+    pfd.use { descriptor ->
+        PdfRenderer(descriptor).use { renderer ->
+            val recognizer = TextRecognition.getClient(
+                TextRecognizerOptions.DEFAULT_OPTIONS
+            )
+            val pages = ArrayList<String>()
+
+            try {
+                val input = contentResolver.openInputStream(uri)
                     ?: error("PDF nelze přečíst")
-                document.use { doc ->
+
+                PDDocument.load(input).use { doc ->
                     for (i in 0 until renderer.pageCount) {
-                        val stripper = PDFTextStripper().apply { startPage = i + 1; endPage = i + 1 }
+                        val stripper = PDFTextStripper().apply {
+                            startPage = i + 1
+                            endPage = i + 1
+                        }
+
                         var pageText = stripper.getText(doc).trim()
-                        // U skenovaných stránek nebo stránek bez textové vrstvy použij OCR.
+
                         if (pageText.length < 35) {
                             renderer.openPage(i).use { page ->
-                                val scale = (1800f / page.width).coerceAtMost(2.5f)
-                                val bitmap = Bitmap.createBitmap((page.width * scale).toInt(), (page.height * scale).toInt(), Bitmap.Config.ARGB_8888)
-                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                pageText = recognizer.process(InputImage.fromBitmap(bitmap, 0)).getResult().text.trim()
-                                bitmap.recycle()
+                                val scale = (1800f / page.width)
+                                    .coerceAtMost(2.5f)
+
+                                val bitmap = Bitmap.createBitmap(
+                                    (page.width * scale).toInt(),
+                                    (page.height * scale).toInt(),
+                                    Bitmap.Config.ARGB_8888
+                                )
+
+                                try {
+                                    page.render(
+                                        bitmap,
+                                        null,
+                                        null,
+                                        PdfRenderer.Page.RENDER_MODE_FOR_PRINT
+                                    )
+
+                                    pageText = Tasks.await(
+                                        recognizer.process(
+                                            InputImage.fromBitmap(bitmap, 0)
+                                        )
+                                    ).text.trim()
+                                } finally {
+                                    bitmap.recycle()
+                                }
                             }
+                        }
+
+                        pages.add("--- STRÁNKA ${i + 1} ---\n$pageText")
+                    }
+                }
+            } finally {
+                recognizer.close()
+            }
+
+            return pages.joinToString("\n\n")
+        }
+    }
+}
                         }
                         pages.add("--- STRÁNKA ${i + 1} ---\n$pageText")
                     }
@@ -124,10 +168,17 @@ class MainActivity : Activity() {
     }
 
     private fun readImage(uri: Uri): String {
-        val image = InputImage.fromFilePath(this, uri)
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        return try { recognizer.process(image).getResult().text } finally { recognizer.close() }
+    val image = InputImage.fromFilePath(this, uri)
+    val recognizer = TextRecognition.getClient(
+        TextRecognizerOptions.DEFAULT_OPTIONS
+    )
+
+    return try {
+        Tasks.await(recognizer.process(image)).text
+    } finally {
+        recognizer.close()
     }
+}
 
     private fun startReading() {
         val value = text.text.toString()
